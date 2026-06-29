@@ -4,6 +4,8 @@
 
 上传五线谱图片，本机用 Audiveris 识别成乐谱，可以在浏览器里看谱、听钢琴播放、下载 MusicXML / MIDI / WAV。历史识别会自动保存，下次可直接点开。
 
+<img width="1920" height="945" alt="4866eb9c-61b4-43cb-9740-996adb607755" src="https://github.com/user-attachments/assets/2fcb45e9-1709-4c53-bbc9-dea2b165c6ca" />
+
 ## 准备工作
 1. 先准备运行环境：
    - Python 3.10+
