@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+pip-log.txt
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 临时上传和输出目录（这些应该由用户本地生成）
+uploads/
+outputs/
+
+# 环境配置（如果包含敏感信息）
+.env
+.env.local
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# Audiveris 配置（可选保留，看你是否希望共享）
+# .audiveris_config.json
