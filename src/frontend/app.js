@@ -18,6 +18,13 @@ const progressEl = document.getElementById('progress');
 const dlMusicxml = document.getElementById('dl-musicxml');
 const dlMidi = document.getElementById('dl-midi');
 const recordBtn = document.getElementById('record-btn');
+const octListEl = document.getElementById('oct-list');
+const rhyListEl = document.getElementById('rhy-list');
+const octCountEl = document.getElementById('oct-count');
+const rhyCountEl = document.getElementById('rhy-count');
+const partSelectEl = document.getElementById('part-select');
+const transposeUpBtn = document.getElementById('transpose-up-btn');
+const transposeDownBtn = document.getElementById('transpose-down-btn');
 const historyListEl = document.getElementById('history-list');
 const refreshHistoryBtn = document.getElementById('refresh-history-btn');
 const clearHistoryBtn = document.getElementById('clear-history-btn');
@@ -44,6 +51,11 @@ let recorder = null;
 let isRecording = false;
 let currentCursorStep = 0;
 let currentJobId = null;
+// ????????????/?????? + ??????????
+let currentOctaveAnomalies = []; // per-part arrays
+let currentRhythmAnomalies = [];
+let dismissedOct = new Set();    // `${part}:${onset_idx}`
+let dismissedRhy = new Set();    // `${part}:${measure_idx}`
 
 // ---------------------------------------------------------- progress panel
 // ---------------------------------------------------------- progress panel
@@ -120,7 +132,7 @@ function makeJobId() {
 }
 
 // ---------------------------------------------------------- version marker
-console.log('[app.js v=14] loaded at', new Date().toISOString());
+console.log('[app.js v=18] loaded at', new Date().toISOString());
 // 初始化进度面板为空闲态
 setProgress('idle');
 
@@ -147,7 +159,7 @@ form.addEventListener('submit', async (e) => {
   setButtonsBusy(true);
   setStatus(`正在识别 ${files.length} 张图，每页约 1-3 分钟，请不要刷新页面、不要点其他按钮、不要重复上传。`, 'info');
   setProgress('running');
-  console.log('[app.js v=14] form submit, files=', files.length, 'jobId=', clientJobId);
+  console.log('[app.js v=18] form submit, files=', files.length, 'jobId=', clientJobId);
 
   // 轮询状态：默默走 setInterval 1.5s 一次，仅用于提前收到 done 事件。
   // UI 只显示「识别中」+ indeterminate 进度条。
@@ -189,6 +201,9 @@ form.addEventListener('submit', async (e) => {
     await loadAndRender(data.musicxml_url, data.events, data.job_id, {
       title: files[0].name,
       pages: data.pages,
+      playback_bpm: data.playback_bpm,
+      octave_anomalies: data.octave_anomalies || [],
+      rhythm_anomalies: data.rhythm_anomalies || [],
     });
     await loadHistory();
     const totalEvents = countBackendEvents(data.events);
@@ -455,8 +470,34 @@ async function loadAndRender(musicxmlUrl, backendEvents, jobId, meta = {}) {
   osmd.cursor.show();
   osmd.cursor.reset();
 
+  bpmRange.value = String(Number.isFinite(meta.playback_bpm) ? meta.playback_bpm : bpmRange.defaultValue);
+  setPlaybackEvents(backendEvents);
+
+  currentScoreEl.textContent = `${meta.title || '历史曲谱'} · ${meta.pages || 0} 页 · job ${jobId}`;
+  dlMusicxml.href = musicxmlUrl;
+  dlMusicxml.download = `score_${jobId}.musicxml`;
+  dlMusicxml.hidden = false;
+
+  dlMidi.href = `/api/download/midi/${jobId}`;
+  dlMidi.download = `score_${jobId}.mid`;
+  dlMidi.hidden = false;
+
+  recordBtn.disabled = false;
+
+  // ????????? + ??????
+  currentOctaveAnomalies = Array.isArray(meta.octave_anomalies) ? meta.octave_anomalies : [];
+  currentRhythmAnomalies = Array.isArray(meta.rhythm_anomalies) ? meta.rhythm_anomalies : [];
+  dismissedOct = new Set();
+  dismissedRhy = new Set();
+  populatePartSelect(partPlayEvents.length || currentOctaveAnomalies.length || 1);
+  transposeUpBtn.disabled = !(partPlayEvents.length || currentOctaveAnomalies.length);
+  transposeDownBtn.disabled = !(partPlayEvents.length || currentOctaveAnomalies.length);
+  renderAnomalyPanel();
+}
+
+function setPlaybackEvents(events) {
   const cursorEvents = extractCursorEvents(osmd);
-  const partsRaw = normalizeBackendEvents(backendEvents);
+  const partsRaw = normalizeBackendEvents(events);
 
   if (partsRaw) {
     partPlayEvents = partsRaw.map((partEvs) => buildPlayEventsFromBackend(partEvs, cursorEvents));
@@ -486,17 +527,6 @@ async function loadAndRender(musicxmlUrl, backendEvents, jobId, meta = {}) {
   );
 
   updateTiming();
-
-  currentScoreEl.textContent = `${meta.title || '历史曲谱'} · ${meta.pages || 0} 页 · job ${jobId}`;
-  dlMusicxml.href = musicxmlUrl;
-  dlMusicxml.download = `score_${jobId}.musicxml`;
-  dlMusicxml.hidden = false;
-
-  dlMidi.href = `/api/download/midi/${jobId}`;
-  dlMidi.download = `score_${jobId}.mid`;
-  dlMidi.hidden = false;
-
-  recordBtn.disabled = false;
 }
 
 function normalizeBackendEvents(backendEvents) {
@@ -545,15 +575,20 @@ function buildPlayEventsFromBackend(partEvents, cursorEvents) {
   if (!partEvents || !partEvents.length) return [];
   const out = [];
   let j = 0;
+  let previousPosition = -Infinity;
   for (const e of partEvents) {
+    const position = e.score_t ?? e.t;
+    if (position < previousPosition) j = 0;
     while (j + 1 < cursorEvents.length &&
-           Math.abs(cursorEvents[j + 1].tQ - e.t) <= Math.abs(cursorEvents[j].tQ - e.t)) {
+           Math.abs(cursorEvents[j + 1].tQ - position) <= Math.abs(cursorEvents[j].tQ - position)) {
       j++;
     }
+    previousPosition = position;
     out.push({
       tQ: e.t,
       dQ: e.d,
       midis: e.midis,
+      noteDurations: e.durations,
       stepIdx: cursorEvents.length ? cursorEvents[j].stepIdx : 0,
     });
   }
@@ -595,24 +630,27 @@ function midiToNoteName(m) {
   return names[m % 12] + o;
 }
 
+function noteDurationSec(quarterLength, bpm) {
+  return Math.max(0.05, quarterToSec(quarterLength, bpm));
+}
+
 function updateTiming() {
   const bpm = parseInt(bpmRange.value, 10);
   bpmVal.textContent = bpm;
-  let lastEnd = 0;
+  totalSec = 0;
   for (const partEvs of partPlayEvents) {
-    if (!partEvs.length) continue;
-    const last = partEvs[partEvs.length - 1];
-    const end = last.tQ + last.dQ;
-    if (end > lastEnd) lastEnd = end;
+    for (const event of partEvs) {
+      const end = quarterToSec(event.tQ, bpm) + noteDurationSec(event.dQ, bpm);
+      totalSec = Math.max(totalSec, end);
+    }
   }
-  totalSec = quarterToSec(lastEnd, bpm);
   progressEl.textContent = `0.0s / ${totalSec.toFixed(1)}s`;
 }
 
 bpmRange.addEventListener('input', () => {
   bpmVal.textContent = bpmRange.value;
-  if (Tone.Transport.state === 'started') setStatus('已修改 BPM，请停止后重新播放生效', 'info');
-  else updateTiming();
+  if (Tone.Transport.state === 'stopped') updateTiming();
+  else setStatus('已修改 BPM，下次从头播放时生效', 'info');
 });
 
 // ---------------------------------------------------------- playback control
@@ -620,23 +658,24 @@ async function startPlayback(fromSec = 0) {
   await Tone.start();
   await ensurePiano();
 
+  stopPlayback();
   const bpm = parseInt(bpmRange.value, 10);
   Tone.Transport.bpm.value = bpm;
-  Tone.Transport.cancel();
-  scheduledIds = [];
-
-  osmd.cursor.reset();
-  osmd.cursor.show();
-  currentCursorStep = 0;
 
   partPlayEvents.forEach((partEvs) => {
     partEvs.forEach((ev) => {
       const t = quarterToSec(ev.tQ, bpm);
-      const dur = Math.max(0.05, quarterToSec(ev.dQ, bpm));
       if (t < fromSec) return;
       const id = Tone.Transport.schedule((time) => {
-        const noteNames = ev.midis.map(midiToNoteName);
-        piano.triggerAttackRelease(noteNames, dur, time);
+        const durations = ev.noteDurations;
+        if (!Array.isArray(durations) || durations.every(length => length === ev.dQ)) {
+          piano.triggerAttackRelease(ev.midis.map(midiToNoteName), noteDurationSec(ev.dQ, bpm), time);
+          return;
+        }
+        ev.midis.forEach((midi, index) => {
+          const length = durations[index] ?? ev.dQ;
+          piano.triggerAttackRelease([midiToNoteName(midi)], noteDurationSec(length, bpm), time);
+        });
       }, t);
       scheduledIds.push(id);
     });
@@ -655,7 +694,7 @@ async function startPlayback(fromSec = 0) {
   });
 
   Tone.Transport.schedule((time) => {
-    Tone.Draw.schedule(() => stopPlayback(), time);
+    Tone.Draw.schedule(() => stopPlayback(true), time);
   }, totalSec + 0.2);
 
   Tone.Transport.start('+0.05', fromSec);
@@ -674,19 +713,25 @@ function advanceCursorTo(targetStep) {
   if (cursorEl) cursorEl.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
 }
 
-function stopPlayback() {
+function stopPlayback(completed = false) {
   if (typeof Tone !== 'undefined' && Tone.Transport) {
     Tone.Transport.stop();
     Tone.Transport.cancel();
+    Tone.Draw.cancel();
   }
   scheduledIds = [];
   isPaused = false;
+  if (completed) {
+    const end = totalSec.toFixed(1);
+    progressEl.textContent = `${end}s / ${end}s`;
+    return;
+  }
   currentCursorStep = 0;
   if (osmd) {
     osmd.cursor.reset();
     osmd.cursor.show();
   }
-  progressEl.textContent = `0.0s / ${totalSec.toFixed(1)}s`;
+  updateTiming();
 }
 
 playBtn.addEventListener('click', async () => {
@@ -710,7 +755,7 @@ pauseBtn.addEventListener('click', () => {
   }
 });
 
-stopBtn.addEventListener('click', stopPlayback);
+stopBtn.addEventListener('click', () => stopPlayback());
 
 // ---------------------------------------------------------- record and download WAV
 recordBtn.addEventListener('click', async () => {
@@ -769,3 +814,241 @@ async function recordAndDownloadWav() {
 // ---------------------------------------------------------- init
 loadHistory();
 loadEngineConfig({ openOnFailure: true });
+
+
+// ============================================================
+// Anomaly panel: rendering + edit actions
+// ============================================================
+
+function populatePartSelect(count) {
+  if (!partSelectEl) return;
+  const cur = partSelectEl.value || '0';
+  partSelectEl.innerHTML = '';
+  for (let i = 0; i < Math.max(1, count); i++) {
+    const opt = document.createElement('option');
+    opt.value = String(i);
+    opt.textContent = '声部 ' + (i + 1);
+    partSelectEl.appendChild(opt);
+  }
+  if (parseInt(cur, 10) < count) partSelectEl.value = cur;
+}
+
+function midiToName(midi) {
+  const names = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+  const o = Math.floor(midi / 12) - 1;
+  return names[midi % 12] + o;
+}
+
+function midiListToText(midis) {
+  return midis.map(midiToName).join('+') + ' (MIDI ' + midis.join(',') + ')';
+}
+
+function escapeHtml(s) {
+  if (s == null) return '';
+  return String(s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function renderAnomalyPanel() {
+  if (!octListEl || !rhyListEl) return;
+  const totalOct = currentOctaveAnomalies.reduce((s, p) => s + p.length, 0);
+  const totalRhy = currentRhythmAnomalies.reduce((s, p) => s + p.length, 0);
+  if (octCountEl) octCountEl.textContent = String(totalOct);
+  if (rhyCountEl) rhyCountEl.textContent = String(totalRhy);
+
+  // Octave anomalies
+  octListEl.innerHTML = '';
+  if (totalOct === 0) {
+    octListEl.innerHTML = '<li class="empty">暂未发现疑似八度错误</li>';
+  } else {
+    currentOctaveAnomalies.forEach((partAnoms, partIdx) => {
+      if (!Array.isArray(partAnoms)) return;
+      partAnoms.forEach((a) => {
+        const key = partIdx + ':' + a.onset_idx;
+        const dismissed = dismissedOct.has(key);
+        const li = document.createElement('li');
+        li.className = 'anomaly-item severity-warn' + (dismissed ? ' dismissed' : '');
+        li.dataset.kind = 'oct';
+        li.dataset.key = key;
+        li.innerHTML =
+          '<div class="ai-head">' +
+            '<span><b>声部 ' + (partIdx + 1) + '</b> · 第 ' + (a.onset_idx + 1) + ' 个音组</span>' +
+            '<span class="pill">' + (a.delta_semitones > 0 ? '+' : '') + a.delta_semitones + ' st</span>' +
+          '</div>' +
+          '<div class="ai-body">' +
+            '位置 t=' + a.onset_t + '：' +
+            '<span class="ai-diff"><span class="from">' + midiListToText(a.current_midis) + '</span>' +
+            '  →  <span class="to">' + midiListToText(a.suggested_midis) + '</span></span><br>' +
+            escapeHtml(a.reason || '') +
+          '</div>' +
+          '<div class="ai-actions">' +
+            '<button class="btn primary" data-act="accept-oct" data-part="' + partIdx + '" data-onset="' + a.onset_idx + '">应用修正</button>' +
+            '<button class="btn ghost" data-act="dismiss-oct" data-key="' + key + '">忽略</button>' +
+            '<button class="btn ghost" data-act="locate-oct" data-part="' + partIdx + '" data-onset="' + a.onset_idx + '">定位</button>' +
+          '</div>';
+        octListEl.appendChild(li);
+      });
+    });
+  }
+
+  // Rhythm anomalies
+  rhyListEl.innerHTML = '';
+  if (totalRhy === 0) {
+    rhyListEl.innerHTML = '<li class="empty">暂未发现疑似拍号或节奏错误</li>';
+  } else {
+    currentRhythmAnomalies.forEach((partAnoms, partIdx) => {
+      if (!Array.isArray(partAnoms)) return;
+      partAnoms.forEach((a) => {
+        const key = partIdx + ':' + a.measure_idx;
+        const dismissed = dismissedRhy.has(key);
+        const li = document.createElement('li');
+        li.className = 'anomaly-item severity-' + (a.severity || 'warn') + (dismissed ? ' dismissed' : '');
+        li.dataset.kind = 'rhy';
+        li.dataset.key = key;
+        const isTimeSig = a.kind === 'timesig_jump' || a.kind === 'missing_timesig';
+        const suggestNum = a.ref_bar_dur ? Math.round(a.ref_bar_dur) : 4;
+        const suggestDen = 4;
+        const editHtml = isTimeSig
+          ? '<div class="ai-timesig">' +
+              '<span>改为</span>' +
+              '<input type="number" min="1" max="16" value="' + suggestNum + '" data-field="num">/' +
+              '<input type="number" min="1" max="32" value="' + suggestDen + '" data-field="den">' +
+              '<button class="btn primary" data-act="apply-timesig" data-part="' + partIdx + '" data-measure="' + a.measure_idx + '">应用</button>' +
+            '</div>'
+          : '';
+        li.innerHTML =
+          '<div class="ai-head">' +
+            '<span><b>声部 ' + (partIdx + 1) + '</b> · 第 ' + (a.measure_idx + 1) + ' 小节</span>' +
+            '<span class="pill">' + escapeHtml(a.kind) + '</span>' +
+          '</div>' +
+          '<div class="ai-body">' + escapeHtml(a.message || '') + '</div>' +
+          '<div class="ai-actions">' +
+            editHtml +
+            '<button class="btn ghost" data-act="dismiss-rhy" data-key="' + key + '">忽略</button>' +
+          '</div>';
+        rhyListEl.appendChild(li);
+      });
+    });
+  }
+}
+
+async function applyEdit(endpoint, body, label) {
+  if (!currentJobId) return;
+  setStatus('正在应用：' + label, 'info');
+  try {
+    const resp = await fetch(`/api/score/${encodeURIComponent(currentJobId)}/${endpoint}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) {
+      const txt = await resp.text();
+      throw new Error('HTTP ' + resp.status + ': ' + txt);
+    }
+    const data = await resp.json();
+    stopPlayback();
+    // ?? OSMD
+    await osmd.load(`/outputs/${encodeURIComponent(currentJobId)}/score.musicxml?_=${Date.now()}`);
+    await osmd.render();
+    // ?? cursor + ????
+    osmd.cursor.reset();
+    osmd.cursor.show();
+    setPlaybackEvents(data.events);
+    currentOctaveAnomalies = data.octave_anomalies || [];
+    currentRhythmAnomalies = data.rhythm_anomalies || [];
+    populatePartSelect(partPlayEvents.length || currentOctaveAnomalies.length || 1);
+    renderAnomalyPanel();
+    setStatus('已完成：' + label, 'success');
+  } catch (err) {
+    console.error(err);
+    setStatus('修正失败：' + (err.message || err), 'error');
+  }
+}
+
+// ??????????????
+octListEl && octListEl.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  const act = btn.dataset.act;
+  if (act === 'accept-oct') {
+    const part = parseInt(btn.dataset.part, 10);
+    const onsetIdx = parseInt(btn.dataset.onset, 10);
+    const a = (currentOctaveAnomalies[part] || [])[onsetIdx];
+    if (!a) return;
+    await applyEdit('fix-octave', {
+      part_idx: part,
+      onset_t: a.onset_t,
+      new_midis: a.suggested_midis,
+    }, '修正八度，声部 ' + (part + 1));
+  } else if (act === 'dismiss-oct') {
+    dismissedOct.add(btn.dataset.key);
+    renderAnomalyPanel();
+  } else if (act === 'locate-oct') {
+    const part = parseInt(btn.dataset.part, 10);
+    const onsetIdx = parseInt(btn.dataset.onset, 10);
+    locateOnset(part, onsetIdx);
+  }
+});
+
+rhyListEl && rhyListEl.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  const act = btn.dataset.act;
+  if (act === 'dismiss-rhy') {
+    dismissedRhy.add(btn.dataset.key);
+    renderAnomalyPanel();
+  } else if (act === 'apply-timesig') {
+    const part = parseInt(btn.dataset.part, 10);
+    const measure = parseInt(btn.dataset.measure, 10);
+    const li = btn.closest('.anomaly-item');
+    const num = parseInt(li.querySelector('[data-field="num"]').value, 10);
+    const den = parseInt(li.querySelector('[data-field="den"]').value, 10);
+    if (!num || !den) {
+      setStatus('请输入有效拍号', 'error');
+      return;
+    }
+    await applyEdit('fix-timesig', {
+      part_idx: part, measure_idx: measure, numerator: num, denominator: den,
+    }, '修正拍号，声部 ' + (part + 1) + ' 第 ' + (measure + 1) + ' 小节 → ' + num + '/' + den);
+  }
+});
+
+if (transposeUpBtn) {
+  transposeUpBtn.addEventListener('click', () => {
+    const part = parseInt(partSelectEl.value, 10) || 0;
+    applyEdit('transpose-part', { part_idx: part, semitones: 12 }, '整个声部升高八度');
+  });
+}
+if (transposeDownBtn) {
+  transposeDownBtn.addEventListener('click', () => {
+    const part = parseInt(partSelectEl.value, 10) || 0;
+    applyEdit('transpose-part', { part_idx: part, semitones: -12 }, '整个声部降低八度');
+  });
+}
+
+// ? OSMD ???????? + onset????? 1.5s
+function locateOnset(partIdx, onsetIdx) {
+  if (!osmd) return;
+  const events = currentOctaveAnomalies[partIdx] || [];
+  // ???? part ? cursorEvents ?? ????? onset_t ??????? step
+  // ????? part ??????? measure?
+  try {
+    osmd.cursor.reset();
+    const targetMeasures = partIdx;
+    for (let i = 0; i < targetMeasures && !osmd.cursor.iterator.EndReached; i++) {
+      osmd.cursor.next();
+    }
+    // ? OSMD ?????????????
+    const cursorEl = document.querySelector('#osmd-container .cursor');
+    if (cursorEl) {
+      cursorEl.classList.remove('flash-target');
+      void cursorEl.offsetWidth; // restart animation
+      cursorEl.classList.add('flash-target');
+      cursorEl.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+    }
+    setStatus('已定位声部 ' + (partIdx + 1) + ' 的第 ' + (onsetIdx + 1) + ' 个音组', 'info');
+  } catch (err) {
+    console.warn('locateOnset failed', err);
+  }
+}

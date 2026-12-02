@@ -7,7 +7,7 @@
 <meta http-equiv="Pragma" content="no-cache" />
 <meta http-equiv="Expires" content="0" />
 <title>乐谱识别 - 钢琴播放</title>
-<link rel="stylesheet" href="/static/style.css" />
+<link rel="stylesheet" href="/static/style.css?v=15" />
 </head>
 <body>
 <a class="skip-link" href="#main">跳到主要内容</a>
@@ -110,6 +110,32 @@
     </div>
 
     <div id="osmd-container" aria-label="乐谱预览"></div>
+
+
+    <details class="anomalies">
+      <summary><span>识别纠错（可选）</span><small>仅在音高或节奏明显不对时使用</small></summary>
+      <div class="anomalies-body">
+        <p class="hint small">这里列出系统怀疑识别错误的高低八度、拍号和节奏。它不会自动修改曲谱，只有点击修正按钮才会生效。</p>
+        <div class="anomaly-toolbar">
+          <label class="field">
+            <span>声部</span>
+            <select id="part-select"><option value="0">声部 1</option></select>
+          </label>
+          <button id="transpose-up-btn" class="btn soft" type="button" disabled>整个声部升高八度</button>
+          <button id="transpose-down-btn" class="btn soft" type="button" disabled>整个声部降低八度</button>
+        </div>
+        <div class="anomaly-grid">
+          <div class="anomaly-col">
+            <h4>疑似高低八度错误 <span id="oct-count" class="pill">0</span></h4>
+            <ul id="oct-list" class="anomaly-list"><li class="empty">暂无</li></ul>
+          </div>
+          <div class="anomaly-col">
+            <h4>疑似拍号或节奏错误 <span id="rhy-count" class="pill">0</span></h4>
+            <ul id="rhy-list" class="anomaly-list"><li class="empty">暂无</li></ul>
+          </div>
+        </div>
+      </div>
+    </details>
   </section>
 
   <section id="empty-workspace" class="workspace card empty-workspace">
@@ -120,6 +146,6 @@
 
 <script src="/static/vendor/opensheetmusicdisplay.min.js?v=8"></script>
 <script src="/static/vendor/tone.min.js?v=8"></script>
-<script src="/static/app.js?v=14"></script>
+<script src="/static/app.js?v=18"></script>
 </body>
 </html>
