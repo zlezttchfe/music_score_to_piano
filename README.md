@@ -8,6 +8,19 @@
 
 ---
 
+## 🖼️ 界面预览
+
+### 1. 伴学播放页（原谱同步光标 + 单小节定向 AI 复查 + 88 键实时亮灯钢琴键盘）
+![伴学播放页](docs/screenshots/player.png)
+
+### 2. 我的琴谱库（历史记录搜索、改名、删除与一键重播）
+![我的琴谱库](docs/screenshots/history.png)
+
+### 3. 双引擎与 AI 视觉复查设置（支持多协议与自定义中转站）
+![AI 视觉复查设置](docs/screenshots/ai_settings.png)
+
+---
+
 ## 🆕 相比旧版（`legacy` / `v0.1.0`）的全面升级
 
 | 维度 | 旧版（`legacy`） | 新版（v2.0 全新项目） |
