@@ -1,0 +1,24 @@
+# Python virtual environment & bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Local user data (CRITICAL: data/settings.json contains your API key!)
+data/
+
+# External OMR binaries & installers (download separately, see README)
+tools/
+
+# Scratch / benchmark / temporary workspace files
+work/
+
+# Personal sheet music images
+琴谱/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>琴谱识别 · 钢琴伴学</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <script src="/static/vendor/Tone.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand" id="brandBtn">
+      <span class="brand-icon">🎹</span>
+      <span class="brand-name">琴谱识别</span>
+      <span class="brand-sub">双引擎高精度识谱 · 可选 AI 视觉复查 · 真实钢琴演奏</span>
+    </div>
+    <nav class="nav">
+      <button class="nav-btn active" data-view="history">历史记录</button>
+      <button class="nav-btn" data-view="upload">上传 / 导入</button>
+      <button class="nav-btn" data-view="player" id="navPlayerBtn" style="display:none;">正在播放</button>
+      <button class="nav-btn settings-nav-btn" id="openSettingsBtn">
+        <span class="ai-dot" id="aiNavDot"></span>
+        <span>AI 设置</span>
+      </button>
+    </nav>
+  </header>
+
+  <main class="main">
+    <!-- HISTORY VIEW -->
+    <section id="view-history" class="view active">
+      <div class="section-head">
+        <h2>我的琴谱库</h2>
+        <div class="search-wrap">
+          <input type="text" id="searchInput" placeholder="搜索曲名..." />
+          <button class="btn primary" id="goUploadBtn">+ 上传琴谱</button>
+        </div>
+      </div>
+      <div id="historyList" class="song-grid"></div>
+      <div id="historyEmpty" class="empty-state" style="display:none;">
+        <div class="empty-icon">🎼</div>
+        <p>还没有识别过的琴谱</p>
+        <button class="btn primary" id="emptyUploadBtn">上传第一首琴谱</button>
+      </div>
+    </section>
+
+    <!-- UPLOAD / IMPORT VIEW -->
+    <section id="view-upload" class="view">
+      <div class="upload-card">
+        <div class="upload-tabs">
+          <button class="upload-tab active" data-tab="image">📷 上传琴谱图片</button>
+          <button class="upload-tab" data-tab="score">🎼 直接导入电子谱（.mxl / .mid）</button>
+        </div>
+
+        <!-- TAB 1: IMAGE RECOGNITION -->
+        <div id="tab-image" class="tab-panel active">
+          <div class="engine-bar">
+            <span id="uploadEngineInfo">当前引擎：本地双引擎（Audiveris + homr）</span>
+            <button class="btn ghost small" id="uploadOpenAiBtn">配置 AI 复查 →</button>
+          </div>
+          <p class="hint">支持一次选择同一首曲子的多张图片（JPG / PNG），会自动按文件名排序，也可以调整页序。</p>
+
+          <div class="form-row">
+            <label for="titleInput">曲目名称</label>
+            <input type="text" id="titleInput" placeholder="例如：大鱼、夜的钢琴曲5（留空则自动用文件名）" />
+          </div>
+
+          <div id="dropZone" class="drop-zone">
+            <input type="file" id="fileInput" accept="image/*" multiple hidden />
+            <div class="drop-icon">📄</div>
+            <div class="drop-title">点击选择图片，或把琴谱图片拖到这里</div>
+            <div class="drop-sub">支持多选，按顺序拼成完整曲目</div>
+          </div>
+
+          <div id="filePreviewWrap" style="display:none;">
+            <div class="preview-head">
+              <span id="fileCountText">已选 0 页</span>
+              <div class="preview-actions">
+                <button class="btn ghost small" id="addMoreBtn">+ 继续添加</button>
+                <button class="btn ghost small" id="clearFilesBtn">清空</button>
+              </div>
+            </div>
+            <div id="fileList" class="file-list"></div>
+          </div>
+
+          <div class="upload-footer">
+            <button class="btn primary large" id="startRecognizeBtn" disabled>开始高精度识别</button>
+          </div>
+
+          <div id="progressBox" class="progress-box" style="display:none;">
+            <div class="progress-row">
+              <span id="progressMsg">正在准备...</span>
+              <span id="progressPct">0%</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="progressFill" style="width:0%"></div>
+            </div>
+            <p class="progress-tip">正在运行本地双引擎交叉识别、速度与 8va/8vb 精校（如已开启 AI 复查将自动对疑难小节精查）。</p>
+          </div>
+        </div>
+
+        <!-- TAB 2: LOSSLESS DIGITAL SCORE IMPORT -->
+        <div id="tab-score" class="tab-panel">
+          <p class="hint">如果你从 MuseScore、虫虫钢琴等处下载了电子乐谱源码（<code>.mxl</code> / <code>.musicxml</code> / <code>.xml</code> / <code>.mid</code>），可直接无损导入，<strong>100% 零误差</strong>演奏。</p>
+          <div class="form-row">
+            <label for="importTitleInput">曲目名称（可选）</label>
+            <input type="text" id="importTitleInput" placeholder="留空则自动使用文件名" />
+          </div>
+          <div id="importDropZone" class="drop-zone">
+            <input type="file" id="importFileInput" accept=".mxl,.musicxml,.xml,.mid,.midi" hidden />
+            <div class="drop-icon">🎵</div>
+            <div class="drop-title" id="importFileName">点击选择 .mxl / .musicxml / .mid 文件</div>
+            <div class="drop-sub">导入后自动排版谱面并保存到历史记录</div>
+          </div>
+          <div class="upload-footer">
+            <button class="btn primary large" id="startImportBtn" disabled>无损导入</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PLAYER VIEW -->
+    <section id="view-player" class="view player-view">
+      <div class="player-header">
+        <div class="player-title-wrap">
+          <button class="btn ghost small" id="backHistoryBtn">← 返回</button>
+          <h2 id="playerTitle">曲目名称</h2>
+          <span class="meta-pill" id="playerMeta"></span>
+          <span class="meta-pill accuracy-pill" id="playerAccMeta" style="display:none;"></span>
+        </div>
+        <div class="player-header-actions">
+          <label class="toggle-label">
+            <input type="checkbox" id="autoScrollChk" checked /> 自动翻页
+          </label>
+          <label class="toggle-label">
+            <input type="checkbox" id="showFlagsChk" checked /> 标黄提示
+          </label>
+          <button class="btn ai-btn small" id="aiReviewBtn" title="仅调用视觉大模型复查速度、8va/8vb 与有分歧的小节，无需重跑本地识别">✨ AI 复查此曲</button>
+          <button class="btn ghost small" id="reprocessBtn" title="重新运行本地双引擎识别">重新识别</button>
+        </div>
+      </div>
+
+      <!-- Inline AI Review progress bar -->
+      <div id="aiProgressBanner" class="ai-progress-banner" style="display:none;">
+        <div class="ai-progress-top">
+          <span id="aiProgressMsg">正在启动 AI 复查...</span>
+          <span id="aiProgressPct">0%</span>
+        </div>
+        <div class="progress-track small-track">
+          <div class="progress-fill" id="aiProgressFill" style="width:0%"></div>
+        </div>
+      </div>
+
+      <!-- Flagged / AI status banner -->
+      <div id="flagBanner" class="flag-banner" style="display:none;">
+        <span class="flag-icon">⚠️</span>
+        <span id="flagSummary"></span>
+        <div id="flagChips" class="flag-chips"></div>
+        <button class="btn ai-btn small" id="bannerAiBtn" style="margin-left:auto;">✨ 用 AI 复查这些小节</button>
+      </div>
+
+      <!-- Selected-measure contextual bar -->
+      <div id="measureBar" class="measure-bar" style="display:none;">
+        <span class="measure-bar-badge" id="selMeasureBadge">📍 第 1 小节</span>
+        <input type="text" id="selMeasureHint" class="measure-hint-input"
+               placeholder="觉得哪里不对？（可选，如：左手有杂音 / 右手漏音 / 音偏低）" />
+        <button class="btn small" id="selMeasurePlayBtn">▶ 重听此小节</button>
+        <button class="btn ai-btn small" id="selMeasureAiBtn">🔍 AI 复查此小节</button>
+        <span id="selMeasureFeedback" class="measure-feedback" style="display:none;"></span>
+        <button class="btn ghost small" id="selMeasureCloseBtn" title="取消选中" style="margin-left:auto;">✕</button>
+      </div>
+
+      <div id="scoreScroll" class="score-scroll">
+        <div id="scorePages" class="score-pages"></div>
+      </div>
+
+      <!-- Bottom dock: controls + 88-key piano -->
+      <div class="player-dock">
+        <div class="controls-bar">
+          <div class="ctrl-left">
+            <button class="btn primary icon-btn" id="playPauseBtn" title="播放 / 暂停 (空格)">▶ 播放</button>
+            <button class="btn ghost icon-btn" id="stopBtn" title="回到开头">⏹</button>
+            <span class="time-display"><span id="curTime">00:00</span> / <span id="totTime">00:00</span></span>
+          </div>
+
+          <div class="ctrl-center">
+            <input type="range" id="seekBar" min="0" max="1000" value="0" step="1" />
+          </div>
+
+          <div class="ctrl-right">
+            <div class="hand-switch" title="选择演奏声部">
+              <button class="hand-btn active" data-hand="both">双手</button>
+              <button class="hand-btn" data-hand="1">仅右手</button>
+              <button class="hand-btn" data-hand="2">仅左手</button>
+            </div>
+
+            <div class="speed-control" title="调节播放速度（不变调）">
+              <span class="speed-label">速度 <strong id="speedVal">1.00x</strong></span>
+              <input type="range" id="speedSlider" min="0.4" max="1.5" step="0.05" value="1.0" />
+            </div>
+
+            <span id="audioStatus" class="audio-status">钢琴音色加载中...</span>
+          </div>
+        </div>
+
+        <div class="piano-wrap">
+          <div class="piano-legend">
+            <span><i class="dot rh"></i> 右手</span>
+            <span><i class="dot lh"></i> 左手</span>
+            <span class="legend-hint">点击谱面任意小节可跳转 · 空格键播放/暂停</span>
+          </div>
+          <div id="pianoKeyboard" class="piano-keyboard"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- AI Settings Modal -->
+  <div id="settingsModal" class="modal" style="display:none;">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h3>⚙️ 识别引擎与 AI 视觉复查设置</h3>
+        <button class="btn ghost small" id="settingsCloseX">✕</button>
+      </div>
+
+      <div class="settings-body">
+        <div class="switch-row">
+          <div>
+            <strong>启用本地双引擎识别（Audiveris + homr AI模型）</strong>
+            <div class="field-hint">免费离线。两套不同原理引擎交叉校验，大幅减少漏音与指法误认。</div>
+          </div>
+          <input type="checkbox" id="cfgUseHomr" checked />
+        </div>
+
+        <div class="switch-row">
+          <div>
+            <strong>启用在线 AI 视觉复查</strong>
+            <div class="field-hint">上传新谱时自动调用视觉大模型核对速度、8va/8vb 与分歧小节；关闭时仅用免费离线双引擎。</div>
+          </div>
+          <input type="checkbox" id="cfgAiEnabled" />
+        </div>
+
+        <hr class="divider" />
+
+        <div class="form-row compact">
+          <label for="cfgPreset">快捷服务商预设（选完可继续微调）</label>
+          <select id="cfgPreset"></select>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-row compact">
+            <label for="cfgProvider">接口协议</label>
+            <select id="cfgProvider">
+              <option value="openai">OpenAI 兼容格式（中转站/通义/智谱/OpenAI）</option>
+              <option value="gemini">Google Gemini 原生接口</option>
+              <option value="anthropic">Anthropic Claude 原生接口</option>
+            </select>
+          </div>
+          <div class="form-row compact">
+            <label for="cfgModel">视觉模型名称</label>
+            <input type="text" id="cfgModel" placeholder="如 gemini-2.5-pro / gpt-4o / qwen-vl-max" />
+          </div>
+        </div>
+
+        <div class="form-row compact">
+          <label for="cfgBaseUrl">接口地址（Base URL）</label>
+          <input type="text" id="cfgBaseUrl" placeholder="如 https://api.openai.com/v1 或中转站地址" />
+        </div>
+
+        <div class="form-row compact">
+          <label for="cfgApiKey">API Key <span class="key-status" id="cfgKeyStatus"></span></label>
+          <div class="key-input-row">
+            <input type="password" id="cfgApiKey" placeholder="在此粘贴你的 API Key（仅保存在本机）" autocomplete="off" />
+            <button class="btn ghost small" id="clearKeyBtn" type="button" title="清除已保存的 Key">清空</button>
+          </div>
+        </div>
+
+        <div class="form-row compact">
+          <label for="cfgReviewMode">AI 复查强度</label>
+          <select id="cfgReviewMode">
+            <option value="smart">精准省钱（推荐）：核对全局速度/8va/反复 + 仅复查双引擎有分歧或异常的小节</option>
+            <option value="thorough">深度全检（最准）：核对全局元信息 + 全曲所有小节逐批精查</option>
+          </select>
+        </div>
+
+        <div id="testResultBox" class="test-result" style="display:none;"></div>
+      </div>
+
+      <div class="modal-actions space-between">
+        <button class="btn" id="testApiBtn">🔌 测试连接与看图能力</button>
+        <div style="display:flex; gap:8px;">
+          <button class="btn ghost" id="settingsCancel">取消</button>
+          <button class="btn primary" id="settingsSave">保存设置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rename Modal -->
+  <div id="renameModal" class="modal" style="display:none;">
+    <div class="modal-card">
+      <h3>修改曲名</h3>
+      <input type="text" id="renameInput" />
+      <div class="modal-actions">
+        <button class="btn ghost" id="renameCancel">取消</button>
+        <button class="btn primary" id="renameSave">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
